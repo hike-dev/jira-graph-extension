@@ -1,3 +1,4 @@
+import { log } from '../log';
 import { IssueSource, IssueTransition, RawIssue, SearchPage, SprintOption } from './types';
 
 export type Deployment = 'cloud' | 'server';
@@ -41,12 +42,23 @@ export class JiraClient implements IssueSource {
   }
 
   private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, retried = false): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers: this.headers(),
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal,
-    });
+    const started = Date.now();
+    const route = path.replace(/\?.*$/, ''); // the query string may carry keys or JQL: keep it out of the log
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers: this.headers(),
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal,
+      });
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') log.warn(`${method} ${route} failed after ${Date.now() - started} ms: ${(e as Error).message}`);
+      throw e;
+    }
+    const line = `${method} ${route} → ${res.status} in ${Date.now() - started} ms`;
+    if (res.ok) log.debug(line);
+    else log.warn(line);
     if (res.status === 429 && !retried) {
       const wait = Math.min(Number(res.headers.get('Retry-After') ?? '2'), 30) * 1000;
       await new Promise((r) => setTimeout(r, wait));
