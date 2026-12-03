@@ -16,6 +16,34 @@ export interface JiraProject {
   name: string;
 }
 
+const MAX_RETRIES = 4;
+
+/** Atlassian's guidance: exponential back-off from ~2 s with jitter, capped at 30 s; Retry-After (seconds or HTTP date) is the floor. */
+export function retryDelayMs(retryAfter: string | null, attempt: number, now = Date.now(), random = Math.random): number {
+  let floor = 0;
+  if (retryAfter) {
+    const secs = Number(retryAfter);
+    floor = Number.isFinite(secs) ? secs * 1000 : Math.max(0, Date.parse(retryAfter) - now) || 0;
+  }
+  const backoff = 2000 * 2 ** attempt * (0.7 + 0.6 * random());
+  return Math.min(30_000, Math.max(floor, backoff));
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(t);
+      reject(signal!.reason);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export class JiraError extends Error {
   constructor(message: string, readonly status?: number) {
     super(message);
@@ -41,7 +69,7 @@ export class JiraClient implements IssueSource {
     return { Authorization: auth, Accept: 'application/json', 'Content-Type': 'application/json' };
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, retried = false): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, attempt = 0): Promise<T> {
     const started = Date.now();
     const route = path.replace(/\?.*$/, ''); // the query string may carry keys or JQL: keep it out of the log
     let res: Response;
@@ -59,11 +87,13 @@ export class JiraClient implements IssueSource {
     const line = `${method} ${route} → ${res.status} in ${Date.now() - started} ms`;
     if (res.ok) log.debug(line);
     else log.warn(line);
-    if (res.status === 429 && !retried) {
-      const wait = Math.min(Number(res.headers.get('Retry-After') ?? '2'), 30) * 1000;
-      await new Promise((r) => setTimeout(r, wait));
-      return this.request(method, path, body, signal, true);
+    if ((res.status === 429 || (res.status === 503 && res.headers.has('Retry-After'))) && attempt < MAX_RETRIES) {
+      const wait = retryDelayMs(res.headers.get('Retry-After'), attempt);
+      log.info(`${method} ${route}: ${res.status}${res.headers.get('RateLimit-Reason') ? ` (${res.headers.get('RateLimit-Reason')})` : ''}, retry ${attempt + 1}/${MAX_RETRIES} in ${Math.round(wait / 1000)} s`);
+      await sleep(wait, signal);
+      return this.request(method, path, body, signal, attempt + 1);
     }
+    if (res.headers.get('X-RateLimit-NearLimit') === 'true') log.warn(`${method} ${route}: near the Jira rate limit`);
     if (!res.ok) {
       let detail = res.statusText;
       try {
@@ -86,8 +116,8 @@ export class JiraClient implements IssueSource {
   async projects(): Promise<JiraProject[]> {
     if (this.conn.deployment !== 'cloud') return this.request('GET', '/rest/api/2/project');
     const out: JiraProject[] = [];
-    for (let startAt = 0; ; startAt += 50) {
-      const page = await this.request<{ values: JiraProject[]; isLast: boolean }>('GET', `/rest/api/3/project/search?maxResults=50&startAt=${startAt}&orderBy=name`);
+    for (let startAt = 0; ; startAt += 100) {
+      const page = await this.request<{ values: JiraProject[]; isLast: boolean }>('GET', `/rest/api/3/project/search?maxResults=100&startAt=${startAt}&orderBy=name`);
       out.push(...page.values);
       if (page.isLast || page.values.length === 0) return out;
     }
@@ -147,14 +177,21 @@ export class JiraClient implements IssueSource {
     const boards = await this.projectBoards(key.replace(/-\d+$/, ''));
     const byId = new Map<number, SprintOption>();
     for (const b of boards) {
-      let res: { values: { id: number; name: string; state: string }[] };
+      const values: { id: number; name: string; state: string }[] = [];
       try {
-        res = await this.request('GET', `/rest/agile/1.0/board/${b.id}/sprint?state=active,future&maxResults=50`);
+        for (let startAt = 0; ; startAt += 50) {
+          const page = await this.request<{ values: { id: number; name: string; state: string }[]; isLast?: boolean }>(
+            'GET',
+            `/rest/agile/1.0/board/${b.id}/sprint?state=active,future&maxResults=50&startAt=${startAt}`,
+          );
+          values.push(...page.values);
+          if (page.isLast !== false || page.values.length === 0) break;
+        }
       } catch (e) {
         if (e instanceof JiraError && e.status === 400) continue; // board without sprints enabled
         throw e;
       }
-      for (const s of res.values) {
+      for (const s of values) {
         const state = s.state.toLowerCase();
         if ((state === 'active' || state === 'future') && !byId.has(s.id)) byId.set(s.id, { id: s.id, name: s.name, state, board: b.name });
       }
@@ -171,11 +208,12 @@ export class JiraClient implements IssueSource {
   async presence(ids: string[], signal?: AbortSignal): Promise<Map<string, string>> {
     if (this.conn.deployment !== 'cloud') throw new JiraError('bulkfetch is Cloud only', 501);
     const out = new Map<string, string>();
-    for (let i = 0; i < ids.length; i += 100) {
+    // 1000 per call is allowed when only single-valued fields are requested and nothing is expanded.
+    for (let i = 0; i < ids.length; i += 1000) {
       const res = await this.request<{ issues: { id: string; key: string }[] }>(
         'POST',
         '/rest/api/3/issue/bulkfetch',
-        { issueIdsOrKeys: ids.slice(i, i + 100), fields: ['updated'] },
+        { issueIdsOrKeys: ids.slice(i, i + 1000), fields: ['updated'] },
         signal,
       );
       for (const x of res.issues) out.set(x.id, x.key);

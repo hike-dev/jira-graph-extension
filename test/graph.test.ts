@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { JiraClient, retryDelayMs } from '../src/jira/client';
 import { DemoSource } from '../src/jira/demoSource';
 import { GraphSession } from '../src/jira/graphSession';
 import { toMermaid } from '../src/mermaid';
@@ -577,4 +578,43 @@ test('edits: transition and sprint move write to the source, refresh redraws onl
   // The next sync sees the refreshed version and does not report the edit again.
   const r = await s.sync();
   assert.ok(!r.changed.includes('SHOP-12') && !r.changed.includes('SHOP-13'), `sync changed: ${r.changed}`);
+});
+
+test('retry delay: Retry-After seconds or HTTP date is the floor, back-off grows, capped at 30 s', () => {
+  const mid = () => 0.5; // jitter factor 1.0
+  assert.equal(retryDelayMs(null, 0, 0, mid), 2000);
+  assert.equal(retryDelayMs(null, 2, 0, mid), 8000);
+  assert.equal(retryDelayMs('5', 0, 0, mid), 5000);
+  assert.equal(retryDelayMs(new Date(12_000).toUTCString(), 0, 0, mid), 12_000);
+  assert.equal(retryDelayMs('120', 0, 0, mid), 30_000);
+  assert.equal(retryDelayMs('garbage', 0, 0, mid), 2000);
+});
+
+test('client: sprint list is paginated and 429 is retried', async () => {
+  const realFetch = globalThis.fetch;
+  const calls: string[] = [];
+  let throttled = false;
+  const json = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+  globalThis.fetch = (async (url: string) => {
+    const u = new URL(url);
+    calls.push(u.pathname + u.search);
+    if (u.pathname.endsWith('/board')) return json({ values: [{ id: 1, name: 'B' }], isLast: true });
+    if (!throttled) {
+      throttled = true;
+      return json({}, 429, { 'Retry-After': '0' });
+    }
+    const startAt = Number(u.searchParams.get('startAt'));
+    return startAt === 0
+      ? json({ values: [{ id: 10, name: 'S1', state: 'active' }], isLast: false })
+      : json({ values: [{ id: 11, name: 'S2', state: 'future' }], isLast: true });
+  }) as typeof fetch;
+  try {
+    const c = new JiraClient({ baseUrl: 'https://x.test', deployment: 'cloud', email: 'e', token: 't' });
+    const sprints = await c.sprints('ABC-1');
+    assert.deepEqual(sprints.map((s) => s.id), [10, 11]);
+    assert.equal(calls.filter((x) => x.includes('/sprint')).length, 3, 'one throttled call, then two pages');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
