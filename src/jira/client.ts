@@ -18,6 +18,14 @@ export interface JiraProject {
 
 const MAX_RETRIES = 4;
 
+/**
+ * Jira may leave `fields` out of an issue entirely, e.g. when none of the requested fields has a value
+ * (a keys-and-parent probe on an issue without a parent). The rest of the extension relies on it existing.
+ */
+export function withFields(i: RawIssue): RawIssue {
+  return i.fields ? i : { ...i, fields: {} as RawIssue['fields'] };
+}
+
 /** Atlassian's guidance: exponential back-off from ~2 s with jitter, capped at 30 s; Retry-After (seconds or HTTP date) is the floor. */
 export function retryDelayMs(retryAfter: string | null, attempt: number, now = Date.now(), random = Math.random): number {
   let floor = 0;
@@ -135,7 +143,7 @@ export class JiraClient implements IssueSource {
   }
 
   async issue(key: string, fields: string[], signal?: AbortSignal): Promise<RawIssue> {
-    return this.request('GET', `/rest/api/${this.apiVersion}/issue/${encodeURIComponent(key)}?fields=${fields.map(encodeURIComponent).join(',')}`, undefined, signal);
+    return withFields(await this.request<RawIssue>('GET', `/rest/api/${this.apiVersion}/issue/${encodeURIComponent(key)}?fields=${fields.map(encodeURIComponent).join(',')}`, undefined, signal));
   }
 
   async transitions(key: string): Promise<IssueTransition[]> {
@@ -252,7 +260,7 @@ export class JiraClient implements IssueSource {
         { jql, fields, maxResults: Math.min(100, max - out.length), nextPageToken },
         signal,
       );
-      out.push(...page.issues);
+      out.push(...page.issues.map(withFields));
       nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
     } while (nextPageToken && out.length < max);
     // A next-page token left over means Jira has more than we asked for.
@@ -271,7 +279,7 @@ export class JiraClient implements IssueSource {
         signal,
       );
       total = page.total;
-      out.push(...page.issues);
+      out.push(...page.issues.map(withFields));
       if (page.issues.length === 0) break;
     }
     return { issues: out, hasMore: total !== Infinity && total > out.length };

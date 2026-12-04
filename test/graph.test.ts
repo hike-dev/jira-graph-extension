@@ -618,3 +618,26 @@ test('client: sprint list is paginated and 429 is retried', async () => {
     globalThis.fetch = realFetch;
   }
 });
+
+test('client: issues that Jira returns without `fields` get an empty object', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ issues: [{ id: '1', key: 'ABC-1' }, { id: '2', key: 'ABC-2', fields: { parent: { key: 'ABC-9' } } }], isLast: true }), { status: 200 })) as typeof fetch;
+  try {
+    const c = new JiraClient({ baseUrl: 'https://x.test', deployment: 'cloud', email: 'e', token: 't' });
+    const got = await c.search('parent in (ABC-9)', ['parent'], 50);
+    assert.deepEqual(got.map((i) => i.fields.parent?.key), [undefined, 'ABC-9']);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('restore: a snapshot with issues missing `fields` does not crash', async () => {
+  const s = new GraphSession(new DemoSource(), { kind: 'demo' }, opts);
+  await s.load(() => {});
+  const snap = s.snapshot();
+  const broken = { ...snap, raw: snap.raw.map((i, n) => (n === 0 ? ({ id: i.id, key: i.key } as typeof i) : i)) };
+  const r = new GraphSession(new DemoSource(), { kind: 'demo' }, opts);
+  await r.restore(broken);
+  assert.ok(r.toModel().issues.length > 0);
+});

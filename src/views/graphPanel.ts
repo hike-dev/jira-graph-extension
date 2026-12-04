@@ -312,6 +312,7 @@ export class GraphPanel {
       if (abort.signal.aborted) return;
       const msg = (e as Error).message;
       log.error(`${reason} failed: ${msg}`);
+      if (!(e instanceof JiraError)) log.error(e as Error); // a bug, not a Jira answer: keep the stack
       this.post({ type: 'error', message: msg });
       if (e instanceof JiraError && e.status === 401) {
         const pick = await vscode.window.showErrorMessage('Jira rejected the credentials.', 'Reconnect');
