@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { cacheOptions, chooseProject, configure, currentProject, defaultScope, getConnection, refreshConfiguredContext, scopeJql, SavedQuery, savedQueries, setSavedQueries, signOut } from './config';
 import { GraphCache } from './jira/cache';
 import { JiraClient } from './jira/client';
+import { log, setLog } from './log';
 import { DemoSource } from './jira/demoSource';
 import { IssueSource } from './jira/types';
 import { GraphSource } from './shared/model';
@@ -13,6 +14,10 @@ const KEY_RE = /\b[A-Z][A-Z0-9_]+-\d+\b/;
 
 export function activate(context: vscode.ExtensionContext) {
   const { secrets } = context;
+  const channel = vscode.window.createOutputChannel('Jira Graph', { log: true });
+  context.subscriptions.push(channel);
+  setLog(channel);
+  log.info(`Jira Graph ${context.extension.packageJSON.version} activated (VS Code ${vscode.version})`);
   const demo = new DemoSource();
   void refreshConfiguredContext(secrets);
 
@@ -97,7 +102,19 @@ export function activate(context: vscode.ExtensionContext) {
     typeof arg === 'string' ? arg : issuesView.selection[0];
 
   const register = (id: string, fn: (...args: any[]) => unknown) =>
-    context.subscriptions.push(vscode.commands.registerCommand(id, fn));
+    context.subscriptions.push(
+      vscode.commands.registerCommand(id, async (...args: any[]) => {
+        const started = Date.now();
+        try {
+          return await fn(...args);
+        } catch (e) {
+          log.error(`${id} failed: ${(e as Error).message}`);
+          throw e;
+        } finally {
+          log.info(`${id} (${Date.now() - started} ms)`);
+        }
+      }),
+    );
 
   register('jiraGraph.configure', async () => {
     if ((await configure(secrets)) && currentProject()) {

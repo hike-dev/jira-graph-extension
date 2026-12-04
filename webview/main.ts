@@ -126,6 +126,7 @@ app.innerHTML = `
   <div class="filterbox" role="search">
     <span class="fb-icon">${UI_ICONS.search}</span>
     <input type="search" placeholder="Filter tickets…" spellcheck="false" aria-label="Filter tickets" data-tip="Filter" data-kbd="/" data-tip-desc="Key, title, assignee, status, type, label or sprint. Enter / Shift+Enter step through matches, Esc clears, ↓ goes to the list." />
+    <button data-fb="clear" class="fb-clear" hidden data-tip="Clear text" data-kbd="Esc" aria-label="Clear filter text">${UI_ICONS.close}</button>
     <button data-fb="facets" data-tip="Filter options" data-tip-desc="Stage, type, status, assignee, priority, sprint, labels, flags" aria-label="Filter options">${UI_ICONS.funnel}<span class="fb-badge" hidden></span></button>
     <span class="fb-count" aria-live="polite"></span>
     <button data-fb="prev" data-tip="Previous match" data-kbd="Shift+F3" aria-label="Previous match" disabled>${UI_ICONS.chevL}</button>

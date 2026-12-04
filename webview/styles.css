@@ -607,6 +607,10 @@ body.vscode-light .hc-chain .down { color: #00718a; }
 .filterbox .fb-icon { display: inline-flex; color: var(--muted); }
 .filterbox input { width: 170px; height: 24px; border: 0; outline: none; background: none; color: var(--input-fg); font: inherit; padding: 0 4px; }
 .filterbox input::-webkit-search-cancel-button { display: none; }
+.toolbar .filterbox .fb-clear[hidden] { display: none; }
+.toolbar .filterbox .fb-clear { min-width: 18px; height: 18px; padding: 0; border-radius: 50%; color: var(--muted); }
+.toolbar .filterbox .fb-clear:hover { color: var(--fg); background: var(--hover); }
+.toolbar .filterbox .fb-clear svg { width: 12px; height: 12px; }
 .toolbar .filterbox button { height: 22px; min-width: 22px; padding: 0 3px; position: relative; }
 .toolbar .filterbox button:disabled { opacity: 0.35; cursor: default; background: none; }
 .fb-badge { position: absolute; top: -3px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; font: 700 9.5px/14px var(--font); background: var(--btn-bg); color: var(--btn-fg); }

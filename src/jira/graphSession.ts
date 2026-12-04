@@ -1,6 +1,6 @@
 import { GraphIssue, GraphLink, GraphModel, GraphSource, IssueScope, ScopeConfig, ScopeInfo, SprintRef, StatusCategory, Truncation, linkCategory } from '../shared/model';
 import { classify, select, Selection } from './scope';
-import { JiraError } from './client';
+import { JiraError, withFields } from './client';
 import { IssueSource, RawIssue, RawIssueRef, SearchPage } from './types';
 
 export interface SessionOptions {
@@ -158,6 +158,8 @@ export class GraphSession {
    * re-scope locally from the cached index. The caller then syncs from the cursor to catch up.
    */
   async restore(snap: SessionSnapshot, progress: Progress = () => {}, signal?: AbortSignal) {
+    // Snapshots written by older builds may hold issues without `fields` (see withFields).
+    snap = { ...snap, raw: snap.raw.map(withFields), index: snap.index.map(withFields), outside: snap.outside.map(withFields) };
     this.raw = new Map(snap.raw.map((i) => [i.key, i]));
     this.roots = snap.roots;
     this.childrenQueried = new Set(snap.childrenQueried);

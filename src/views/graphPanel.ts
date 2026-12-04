@@ -6,6 +6,7 @@ import { GraphSession, SessionSnapshot, SyncResult } from '../jira/graphSession'
 import { SyncScheduler } from '../sync/scheduler';
 import { IssueSource, IssueTransition, SprintOption } from '../jira/types';
 import { toMermaid } from '../mermaid';
+import { log } from '../log';
 import { GraphModel, GraphSource, HostMessage, WebviewMessage } from '../shared/model';
 
 export interface PanelContext {
@@ -159,6 +160,7 @@ export class GraphPanel {
       this.syncErrors = 0;
       this.syncError = undefined;
       this.lastSyncAt = Date.now();
+      log.debug(`sync: ${r.changed.length} changed, ${r.added.length} added, ${r.removed.length} removed, ${r.renamed.length} renamed`);
       if (r.changed.length || r.added.length || r.removed.length || r.renamed.length) {
         this.model = this.session!.toModel();
         const diff = { changed: r.changed, added: r.added, removed: r.removed, renamed: r.renamed };
@@ -171,6 +173,7 @@ export class GraphPanel {
     } catch (e) {
       this.syncErrors++;
       this.syncError = (e as Error).message;
+      log.warn(`sync failed (${this.syncErrors} in a row): ${this.syncError}`);
       if (e instanceof JiraError && e.status === 401) {
         this.scheduler?.setEnabled(false);
         this.syncError = 'Jira rejected the credentials — sync stopped. Reconnect to resume.';
@@ -244,14 +247,19 @@ export class GraphPanel {
     const id = this.cacheId();
     if (!id) return false;
     const hit = await id.cache.load<SessionSnapshot>(id.key, id.fp);
-    if (!hit) return false;
+    if (!hit) {
+      log.debug('cache: miss, loading cold');
+      return false;
+    }
     try {
       await this.session!.restore(hit.data);
       this.model = this.session!.toModel();
-    } catch {
+    } catch (e) {
+      log.warn(`cache: unusable snapshot dropped: ${(e as Error).message}`);
       await id.cache.delete(id.key); // unusable snapshot: forget it, load cold
       return false;
     }
+    log.info(`cache: opened ${this.model.issues.length} issues saved ${Math.round((Date.now() - hit.savedAt) / 60_000)} min ago`);
     this.lastSavedAt = hit.savedAt;
     this.lastSyncAt = hit.savedAt;
     this.post({ type: 'graph', model: this.model, options: viewOptions(), reason: 'init', cachedAt: hit.savedAt });
@@ -277,8 +285,8 @@ export class GraphPanel {
     try {
       await id.cache.save(id.key, id.fp, this.session.snapshot());
       this.lastSavedAt = Date.now();
-    } catch {
-      // Disk full / read-only: the cache is optional.
+    } catch (e) {
+      log.warn(`cache: save failed: ${(e as Error).message}`); // disk full / read-only: the cache is optional
     }
   }
 
@@ -290,10 +298,12 @@ export class GraphPanel {
     this.abort?.abort();
     const abort = (this.abort = new AbortController());
     this.busy = true;
+    const started = Date.now();
     try {
       await job((message) => this.post({ type: 'loading', message }), abort.signal);
       if (abort.signal.aborted) return;
       this.model = this.session!.toModel();
+      log.info(`${reason}: ${this.model.issues.length} issues, ${this.model.links.length} links in ${Date.now() - started} ms`);
       this.post({ type: 'graph', model: this.model, options: viewOptions(), reason });
       GraphPanel.modelEmitter.fire(this);
       this.lastSyncAt = Date.now();
@@ -301,6 +311,8 @@ export class GraphPanel {
     } catch (e) {
       if (abort.signal.aborted) return;
       const msg = (e as Error).message;
+      log.error(`${reason} failed: ${msg}`);
+      if (!(e instanceof JiraError)) log.error(e as Error); // a bug, not a Jira answer: keep the stack
       this.post({ type: 'error', message: msg });
       if (e instanceof JiraError && e.status === 401) {
         const pick = await vscode.window.showErrorMessage('Jira rejected the credentials.', 'Reconnect');
