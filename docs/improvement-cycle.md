@@ -28,7 +28,20 @@ Small, repeatable, measurable: each cycle ships 1–3 improvements and leaves no
 ## 5. Retro (5 min)
 - In the cycle issue: what shipped, what slipped and why, one change to this process (edit this file).
 
-## Automation
-- The cloud half (step 1, plus drafting step 3 candidates as a comment) can run as a scheduled Claude Code task
-  every other Monday: `/schedule` with the prompt in the issue template.
-- The local half (step 2) cannot run in the cloud: it reads this machine's logs. Run it by hand, or with `/loop` in a local session.
+## Running a cycle
+Run it by hand every two weeks: open a Claude Code session in this repo and paste the prompt below.
+It covers steps 1 and 3; do step 2 (local logs) yourself, then pick from the proposals.
+
+```text
+Run the collect-and-decide half of the two-weekly improvement cycle for the VS Code extension in this repo (hike-dev/jira-graph-extension). Process: docs/improvement-cycle.md. Issue template: .github/ISSUE_TEMPLATE/improvement-cycle.md.
+
+1. Find the previous open or closed issue titled "Improvement cycle …"; its date is the "since" date (default: 14 days ago).
+2. Collect:
+   - `npm ci`, then `npm outdated` and `npm audit`. For every package with a new minor or major, read its release notes and say whether upgrading looks safe. `@types/vscode` follows `engines.vscode`: flag it, never propose bumping it alone.
+   - Atlassian changelogs since the "since" date: Jira Cloud platform REST (developer.atlassian.com/cloud/jira/platform/changelog), Jira Software Cloud (Agile) REST, Jira Data Center release notes. Compare against every endpoint in src/jira/client.ts. Cite a URL for every deprecation or change.
+   - Triage open issues and TODO.md: list issues that look done, stale or duplicated (comment only, do not close).
+3. Decide (draft): propose 1–3 picks ranked by value/effort, each with acceptance criteria and links to the existing issues.
+4. Open one issue titled "Improvement cycle YYYY-MM-DD" (today's date), label `cycle`, body following the template: fill sections 1 and 3, and leave section 2 (Observe, local logs) with a note that it needs the maintainer's machine.
+
+Rules: read-only on code. Do not commit, push, open PRs or merge. Do not close or edit existing issues; comments are fine. If a step fails (network, rate limit), record that in the issue instead of guessing.
+```
