@@ -6,6 +6,7 @@ import {
 } from './filter';
 import type { GraphLink } from '../src/shared/model';
 import { UI_ICONS } from './icons';
+import { selectOnFocus, selectOnFocusWithin } from './inputs';
 
 // Toolbar filter box + facet popover + a collapsible, resizable results list with prev/next stepping.
 
@@ -73,6 +74,8 @@ export class FilterPanel {
     this.pop.setAttribute('role', 'dialog');
     this.pop.setAttribute('aria-label', 'Filter options');
     c.app.appendChild(this.pop);
+    selectOnFocus(this.input);
+    selectOnFocusWithin(this.pop, 'input[data-anchor-key]');
     this.list = document.createElement('section');
     this.list.className = 'results';
     this.list.setAttribute('aria-label', 'Filter results');
@@ -147,6 +150,7 @@ export class FilterPanel {
     const hideWas = this.filter.mode === 'hide';
     this.filter = { ...EMPTY_FILTER, mode: this.filter.mode, anchor: undefined };
     this.input.value = '';
+    this.syncClear();
     this.commit(hideWas);
   }
 
@@ -170,6 +174,7 @@ export class FilterPanel {
 
   private wire() {
     this.input.addEventListener('input', () => {
+      this.syncClear();
       clearTimeout(this.debounce);
       this.debounce = window.setTimeout(() => {
         this.filter = { ...this.filter, text: this.input.value };
@@ -181,11 +186,8 @@ export class FilterPanel {
         e.preventDefault();
         this.step(e.shiftKey ? -1 : 1);
       } else if (e.key === 'Escape') {
-        if (this.input.value) {
-          this.input.value = '';
-          this.filter = { ...this.filter, text: '' };
-          this.commit();
-        } else this.input.blur();
+        if (this.input.value) this.clearText();
+        else this.input.blur();
       } else if (e.key === 'ArrowDown' && this.matches.length && !this.hidden) {
         e.preventDefault();
         this.list.querySelector<HTMLElement>('.rr')?.focus();
@@ -195,6 +197,10 @@ export class FilterPanel {
       const b = (e.target as Element).closest<HTMLElement>('[data-fb]');
       if (!b) return;
       const a = b.dataset.fb;
+      if (a === 'clear') {
+        this.clearText();
+        this.input.focus();
+      }
       if (a === 'prev') this.step(-1);
       if (a === 'next') this.step(1);
       if (a === 'facets') {
@@ -417,7 +423,21 @@ export class FilterPanel {
     }
   }
 
+  /** Clear only the typed text; facet and anchor filters stay (they have their own Clear all). */
+  private clearText() {
+    clearTimeout(this.debounce);
+    this.input.value = '';
+    this.syncClear();
+    this.filter = { ...this.filter, text: '' };
+    this.commit();
+  }
+
+  private syncClear() {
+    this.box.querySelector<HTMLButtonElement>('[data-fb="clear"]')!.hidden = !this.input.value;
+  }
+
   private renderBox() {
+    this.syncClear();
     const n = this.matches.length;
     const active = this.active;
     this.box.classList.toggle('active', active);
